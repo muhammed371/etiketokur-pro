@@ -2,7 +2,7 @@ import streamlit as st
 from google import genai
 from google.genai import types
 from PIL import Image, ImageOps
-from prompts import SYSTEM_INSTRUCTION
+from analyzer import run_pipeline, extraction_markdown, READ_LABEL
 
 # ─────────────────────────────────────────────
 # 1. الإعدادات الأساسية
@@ -406,30 +406,16 @@ if st.button(t["analyze_btn"], type="primary"):
         else:
             with st.spinner(t["analyzing"]):
                 try:
-                    compare_hint = (
-                        "\nBirinci görsel 1. ürün, ikinci görsel 2. üründür."
-                        if is_compare else ""
+                    # مرحلتان: (1) قراءة الصورة إلى JSON  (2) تحليل من الـ JSON فقط
+                    result_text, extracted = run_pipeline(
+                        client, MODEL_NAME, images_to_send,
+                        lang=lang, profile=profile, mode=mode, extra_notes=extra_notes,
                     )
-                    user_prompt = f"""
-                    Yanıt Dili (Output Language): {lang}
-                    Kullanıcı Profili / Hedefi (User Profile): {profile}
-                    Analiz Modu (Mode): {mode}
-                    Ek Notlar (Extra Notes): {extra_notes if extra_notes else 'Yok'}{compare_hint}
-
-                    Lütfen yüklenen ürün görsel(ler)ini sistem talimatlarına (SYSTEM_INSTRUCTION) uygun olarak detaylı analiz et. Eğer iki ürün yüklendiyse, seçilen kullanıcı profiline göre ikisini kıyasla ve hangisinin daha sağlıklı/uygun olduğunu net belirt.
-                    """
-
-                    response = client.models.generate_content(
-                        model=MODEL_NAME,
-                        contents=[user_prompt] + images_to_send,
-                        config=types.GenerateContentConfig(
-                            system_instruction=SYSTEM_INSTRUCTION,
-                            temperature=0.3,
-                        ),
-                    )
-                    st.session_state["result"] = response.text or t["empty"]
+                    st.session_state["result"] = result_text or t["empty"]
+                    st.session_state["extracted"] = extracted
                 except Exception as e:
                     st.session_state.pop("result", None)
+                    st.session_state.pop("extracted", None)
                     st.error(f'{t["error_generic"]} / حدث خطأ: {e}')
 
 # عرض النتيجة (محفوظة في session_state كي لا تختفي عند الضغط على زر التحميل)
@@ -438,6 +424,14 @@ if result:
     html(f'<div class="result-banner"><span>📋</span><span>{t["result_title"]}</span></div>')
     with st.container(border=True):
         st.markdown(result)
+    # ما قرأه التطبيق من الصورة، ليتحقق منه المستخدم
+    extracted = st.session_state.get("extracted")
+    if extracted:
+        with st.expander(READ_LABEL.get(lang, READ_LABEL["English"])):
+            for i, item in enumerate(extracted, 1):
+                if len(extracted) > 1:
+                    st.markdown(f"**#{i}**")
+                st.markdown(extraction_markdown(item, lang))
     b1, b2 = st.columns(2)
     with b1:
         st.download_button(
@@ -447,6 +441,7 @@ if result:
     with b2:
         if st.button(t["clear"]):
             st.session_state.pop("result", None)
+            st.session_state.pop("extracted", None)
             st.rerun()
 
 # التذييل
